@@ -59,7 +59,7 @@ LIBS = [
     "-lkubridge_stub_weak", "-lSceVshBridge_stub", "-ltaihen_stub", "-lSceShaccCg_stub", "-lSceKernelDmacMgr_stub",
     "-lSceCommonDialog_stub", "-lSceGxm_stub", "-lSceDisplay_stub", "-lSceAppMgr_stub",
     "-lSceAppUtil_stub", "-lSceCtrl_stub", "-lSceTouch_stub", "-lSceAudio_stub",
-    "-lScePower_stub", "-lSceRtc_stub", "-lSceSysmodule_stub", "-lSceLibKernel_stub",
+    "-lScePower_stub", "-lSceRtc_stub", "-lScePgf_stub", "-lSceSysmodule_stub", "-lSceLibKernel_stub",
 ]
 
 
@@ -137,7 +137,10 @@ def main():
     w(f"rule ar\n  command = python3 tools/weaken_unowned.py {shlex.quote(str(Path(args.decomp).resolve()))}"
       " $out $in\n  description = AR $out")
     w("rule as\n  command = $cc $common -c $in -o $out\n  description = AS $in")
-    w("rule link\n  command = $cc -Wl,-q -Wl,--gc-sections -Wl,--no-enum-size-warning $link_extra"
+    # __sce_headroom (VitaSDK's armelf.x): room after the code segment for the SCE module data
+    # vita-elf-create appends there, whatever the code's size
+    w("rule link\n  command = $cc -Wl,-q -Wl,--gc-sections -Wl,--no-enum-size-warning"
+      " -Wl,--defsym=__sce_headroom=0x1000 $link_extra"
       " $port_objs -Wl,--whole-archive $game_libs -Wl,--no-whole-archive $libs -o $out"
       " && python3 tools/check_elf.py $out || (rm -f $out; false)\n"
       "  description = LINK $out")
@@ -156,8 +159,24 @@ def main():
     # art_src/): packed as app0:assets/titlescreen/bg.png when it is there (menubg.c)
     title_bg = "assets/titlescreen/bg.png"
     title_bg_on = (ROOT / title_bg).is_file()
+    title_logo = "art_src/startup.png"
+    title_art = [f"{title_bg}={title_bg}"] if title_bg_on else []
+    title_deps = [title_bg] if title_bg_on else []
+    if (ROOT / title_logo).is_file():
+        title_art.append(f"{title_logo}=assets/titlescreen/logo.png")
+        title_deps.append(title_logo)
+    recoded_rom = ROOT.parent / "coded.nds"
+    if args.with_game and recoded_rom.is_file():
+        marker = "build/title/recoded-marker.png"
+        w("rule title_marker\n  command = python3 tools/recoded_title_marker.py $in $out"
+          "\n  description = TITLE MARKER $out")
+        w(f"build {marker}: title_marker {rel(recoded_rom)}"
+          " | tools/recoded_title_marker.py tools/button_sprites.py")
+        title_art.append(f"{marker}=assets/titlescreen/marker.png")
+        title_deps.append(marker)
+    title_flags = "".join(f" -a {shlex.quote(asset)}" for asset in title_art)
     w(f"rule vpk\n  command = {BIN / 'vita-pack-vpk'} -s build/param.sfo -b build/eboot.bin"
-      + (f" -a {title_bg}={title_bg}" if title_bg_on else "") +
+      + title_flags +
       f" -a {art_dir}/icon0.png=sce_sys/icon0.png"
       f" -a {art_dir}/livearea/contents/bg.png=sce_sys/livearea/contents/bg.png"
       f" -a {art_dir}/livearea/contents/startup.png=sce_sys/livearea/contents/startup.png"
@@ -192,7 +211,12 @@ def main():
         # static asserts on the decomp's struct layouts (game flags and headers)
         w("build build/gen/abi_check.o: cc_game platform/nitro/abi_check.c")
         objs += ["build/gen/ds_bss.o", "build/gen/overlays.o", "build/gen/abi_check.o"]
-        link_extra = "@build/gen/link.rsp -Wl,-T,build/gen/overlays.ld"
+        link_extra = ("@build/gen/link.rsp -Wl,-T,build/gen/overlays.ld"
+                      " -Wl,--wrap=Ov008_DrawStatusField,--wrap=Ov025_DrawStatusField"
+                      " -Wl,--wrap=Ov008_DrawStatusPage,--wrap=Ov025_DrawStatusPage"
+                      " -Wl,--wrap=Ov008_DrawListWindow,--wrap=Ov025_DrawListWindow"
+                      " -Wl,--wrap=Ov008_ScrollMenuMoveTo,--wrap=Ov025_ScrollMenuMoveTo"
+                      " -Wl,--wrap=Ov008_TickMenuScrollInput,--wrap=Ov025_TickMenuScrollInput")
     game_libs = []
     for name, mobjs in sorted(modules.items()):
         lib = f"build/lib/{name}.a"
@@ -214,7 +238,7 @@ def main():
     w("build build/param.sfo: sfo | VERSION")
     w(f"build {' '.join(art)}: livearea" + (f" | {art_deps}" if art_deps else ""))
     w(f"build {vpk}: vpk build/eboot.bin build/param.sfo {' '.join(art)}"
-      " sce_sys/livearea/contents/template.xml" + (f" {title_bg}" if title_bg_on else ""))
+      " sce_sys/livearea/contents/template.xml" + "".join(f" {path}" for path in title_deps))
     w(f"default {vpk}")
     (ROOT / "build.ninja").write_text("\n".join(out) + "\n")
     print(f"build.ninja: {len(port_srcs)} port + {len(game_srcs)} game sources -> {vpk}")

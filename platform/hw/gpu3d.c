@@ -1148,6 +1148,8 @@ static unsigned draw_frame(const KhGxFrame *f, const KhGxVertex *vtx)
     const int blending_on = f && (f->disp3dcnt & 8);
     DrawState cur = { 0 }, st;
     int i, nidx = 0, first = 0, have = 0;
+    int replay = 0;
+    uint64_t t_setup = 0, t_upload = 0, t_body = 0;
 
     s_stats.disp3dcnt = f->disp3dcnt;
     t0 = sceKernelGetProcessTimeWide();
@@ -1197,6 +1199,7 @@ static unsigned draw_frame(const KhGxFrame *f, const KhGxVertex *vtx)
     glEnable(GL_DEPTH_TEST);
     glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
+    t_setup = sceKernelGetProcessTimeWide();
     vtx = hud_placed(f, vtx);
     glBindBuffer(GL_ARRAY_BUFFER, s_vbo);
     glBufferData(GL_ARRAY_BUFFER, f->nvtx * (int)sizeof(KhGxVertex), vtx, GL_DYNAMIC_DRAW);
@@ -1206,6 +1209,7 @@ static unsigned draw_frame(const KhGxFrame *f, const KhGxVertex *vtx)
     glVertexAttribPointer(A_POS, 4, GL_FLOAT, GL_FALSE, sizeof(KhGxVertex), (void *)0);
     glVertexAttribPointer(A_TEX, 2, GL_FLOAT, GL_FALSE, sizeof(KhGxVertex), (void *)16);
     glVertexAttribPointer(A_COL, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(KhGxVertex), (void *)24);
+    t_upload = sceKernelGetProcessTimeWide();
 
     if (f->serial == s_batches_serial) {
         /* this frame's draws again, with the vertices just uploaded */
@@ -1214,6 +1218,7 @@ static unsigned draw_frame(const KhGxFrame *f, const KhGxVertex *vtx)
         for (b = 0; b < s_nbatches; b++)
             flush(&s_batches[b].st, s_batches[b].first, s_batches[b].count);
         s_replaying = 0;
+        replay = 1;
         goto drawn;
     }
     s_nbatches = 0;
@@ -1381,6 +1386,12 @@ static unsigned draw_frame(const KhGxFrame *f, const KhGxVertex *vtx)
     /* kept for the frame's second draw when every batch fitted */
     s_batches_serial = s_nbatches <= BATCHES_MAX ? f->serial : 0xffffffffu;
 drawn:
+    t_body = sceKernelGetProcessTimeWide();
+    if (!replay) {
+        s_stats.polys += (uint32_t)f->npoly;
+        s_stats.verts += (uint32_t)f->nvtx;
+        s_stats.fresh_batches += (uint32_t)s_nbatches;
+    }
     /* the next frame clears the whole stencil */
     s_nmarks = 0;
     s_marks_id = -1;
@@ -1414,7 +1425,21 @@ done:
         free(row);
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    s_stats.render_us += (uint32_t)(sceKernelGetProcessTimeWide() - t0);
+    {
+        const uint64_t t_end = sceKernelGetProcessTimeWide();
+        s_stats.render_us += (uint32_t)(t_end - t0);
+        if (t_body) { /* a frame with polygons: its steps */
+            const int k = replay;
+            if (k)
+                s_stats.replays++;
+            else
+                s_stats.fresh++;
+            s_stats.setup_us[k] += (uint32_t)(t_setup - t0);
+            s_stats.upload_us3[k] += (uint32_t)(t_upload - t_setup);
+            s_stats.body_us[k] += (uint32_t)(t_body - t_upload);
+            s_stats.end_us[k] += (uint32_t)(t_end - t_body);
+        }
+    }
     return s_color;
 }
 
@@ -1706,7 +1731,12 @@ static unsigned render_timed(const KhGxFrame *f)
         if (s_interval > 4)
             s_interval = 4; /* after a pause or a load: over the usual time, not all of it */
         s_vb_b = vb;
-        why = s_prev_nvtx < 0 ? MIX_NONE : mix_vertices(f);
+        {
+            const uint64_t tp = sceKernelGetProcessTimeWide();
+            why = s_prev_nvtx < 0 ? MIX_NONE : mix_vertices(f);
+            s_stats.pair_us += (uint32_t)(sceKernelGetProcessTimeWide() - tp);
+            s_stats.pairs++;
+        }
         s_stats.mix_reason[why]++;
         s_pair_ok = why == MIX_DONE;
         s_final_drawn = 0;
@@ -1722,7 +1752,12 @@ static unsigned render_timed(const KhGxFrame *f)
     if (t == s_t_drawn)
         return s_color;
     s_t_drawn = t;
-    mix_at(f, t);
+    {
+        const uint64_t tm = sceKernelGetProcessTimeWide();
+        mix_at(f, t);
+        s_stats.mixat_us += (uint32_t)(sceKernelGetProcessTimeWide() - tm);
+        s_stats.mixats++;
+    }
     kh_gpu3d_mixes++;
     s_stats.interpolated++;
     return draw_frame(f, s_mix_vtx);

@@ -19,6 +19,7 @@
 #include "hw/overlays.h"
 #include "hw/shared_area.h"
 #include "config.h"
+#include "camp.h"
 #include "console.h"
 #include "portmenu.h"
 #include "workers.h"
@@ -774,17 +775,31 @@ static void present(void)
      * bottom screen beside it on the right */
     if (!kh_overlay_loaded(25) && !kh_overlay_loaded(8))
         kh_mission_select_pages = 0;
-    const int world_select = kh_config.single_screen && !dual &&
+    KhCampView camp_view;
+    /* The hub uses engine A on top. Panels moves it to the touch screen
+     * during GridMenuInitStep (InitializeSavePageGraphics). */
+    const int camp = kh_config.single_screen && !dual && !movie && !pause_open &&
+                     kh_camp_read(&camp_view) && (a_on_top || camp_view.page != CAMP_HUB);
+    const uint16_t camp_brightness = camp && camp_view.page == CAMP_LOAD && a_on_top
+                                         ? KH_IO16(0x0400106c) : KH_IO16(0x0400006c);
+    video_set_single_camp(camp ? &camp_view : NULL, a_on_top ? 0 : 1, camp_brightness);
+    KhTitleView title_view;
+    const int title = kh_config.single_screen && !dual && !movie && !camp &&
+                      kh_title_read(&title_view);
+    video_set_title(title ? &title_view : NULL,
+                    title ? title_view.engine == a_on_top : 0,
+                    title && title_view.engine ? KH_IO16(0x0400106c) : KH_IO16(0x0400006c));
+    const int world_select = kh_config.single_screen && !dual && !camp &&
                        (kh_mission_select_pages != 0 ||
                         (kh_overlay_loaded(6) && !kh_overlay_loaded(22)));
     video_set_single_select(world_select);
     const int single = kh_config.single_screen && (!dual || dual_top_only) && a_on_top &&
-                       kh_overlay_loaded(22) && !world_select;
+                       kh_overlay_loaded(22) && !world_select && !camp;
     video_set_single_screen(single);
     /* and before the game (the title's overlay, ov000: the logos, the title, its menus): one
      * screen at a time, the title's menu over the player's picture */
     const int menus = kh_config.single_screen && !dual && kh_overlay_loaded(0) &&
-                      !kh_overlay_loaded(22) && !world_select;
+                      !kh_overlay_loaded(22) && !world_select && !camp && !title;
     video_set_single_menus(menus);
     /* A scene out of the field's action: the top screen alone over the display, its 3D
      * widescreen. It starts with half a second of a black bottom screen (a dialogue, an event
@@ -797,7 +812,7 @@ static void present(void)
     {
         const int cutscene = s_vblanks - s_toggle_vb < 120 && !kh_overlay_loaded(22);
         const int scene_ok = kh_config.single_screen && !dual_field && !kh_overlay_loaded(22) &&
-                             !world_select && !menus && (cutscene || a_on_top);
+                             !world_select && !menus && !camp && !title && (cutscene || a_on_top);
         if (!cutscene)
             s_sora_bottom = 0;
         if (!scene_ok)
@@ -825,7 +840,7 @@ static void present(void)
      * hud_codes), which the composition leaves out and draws again smaller: no texture, no
      * upload and no pass over the screen more than without it (0.1.12-0.1.15 sorted the HUD
      * out with a layer map and a texture of its own, and lost up to 20 frames a second) */
-    const int hud_wanted = (!dual || dual_top_only) && a_on_top && kh_overlay_loaded(22) &&
+    const int hud_wanted = !camp && (!dual || dual_top_only) && a_on_top && kh_overlay_loaded(22) &&
                            PauseMenu_GetMode() == 0 &&
                            (kh_config.hud_size < 100 || video_hud_edges());
     const int hud_on = hud_wanted && !s_dialog_open;
@@ -1018,7 +1033,7 @@ static void present(void)
     {
         /* widescreen in the field (ov022, the field's action code, is loaded; menus over a
          * 3D model keep the DS's picture) when engine A's screen is drawn wider than 4:3 */
-        const int wide_ok = kh_config.aspect == KH_ASPECT_WIDE &&
+        const int wide_ok = !camp && kh_config.aspect == KH_ASPECT_WIDE &&
                             (kh_overlay_loaded(22) || video_single_scene() || world_select);
         int k;
         for (k = 0; k < 2; k++) {
@@ -1640,8 +1655,13 @@ static void sample_input(void)
     }
     if (in.toggle_console)
         s_console = !s_console;
-    KH_IO16(0x04000130) = in.keyinput;
-    *(volatile uint16_t *)KH_SHARED(HW_BUTTON_XY_BUF) = in.extkeys;
+    const int panels = kh_config.single_screen && video_camp_panels_active();
+    kh_camp_panel_touch(in.front_touching, in.front_x, in.front_y, panels);
+    const uint16_t held = kh_camp_panel_input(in.held, panels);
+    KH_IO16(0x04000130) = (uint16_t)(~held & 0x03ff);
+    /* X and Y live at bits 10 and 11 of the ARM7's word, active low */
+    *(volatile uint16_t *)KH_SHARED(HW_BUTTON_XY_BUF) =
+        (uint16_t)((in.extkeys | DS_KEY_X | DS_KEY_Y) & ~(held & (DS_KEY_X | DS_KEY_Y)));
     /* raw ADC units, as the calibration written by boot_state defines them */
     kh_arm7_touch(in.touching, in.touch_x * TP_RAW_PER_X, in.touch_y * TP_RAW_PER_Y);
 }
@@ -2030,6 +2050,22 @@ void kh_game_run(void)
                             "pair; %u particle vertices not mixed (a jump)",
                             (unsigned)rs.mix_uv_moved, (unsigned)rs.mix_runs_lost,
                             (unsigned)rs.mix_snapped);
+                }
+                if (rs.fresh + rs.replays) {
+                    const uint32_t nf = rs.fresh ? rs.fresh : 1, nr = rs.replays ? rs.replays : 1;
+                    LOG("gpu3d: 10 s: draws %u with polygons (%u polys, %u vertices, %u batches "
+                        "each): clear %uus, vertex upload %uus, polygons and draws %uus, end %uus; "
+                        "%u replays: clear %uus, upload %uus, draws %uus, end %uus",
+                        (unsigned)rs.fresh, (unsigned)(rs.polys / nf), (unsigned)(rs.verts / nf),
+                        (unsigned)(rs.fresh_batches / nf), (unsigned)(rs.setup_us[0] / nf),
+                        (unsigned)(rs.upload_us3[0] / nf), (unsigned)(rs.body_us[0] / nf),
+                        (unsigned)(rs.end_us[0] / nf), (unsigned)rs.replays,
+                        (unsigned)(rs.setup_us[1] / nr), (unsigned)(rs.upload_us3[1] / nr),
+                        (unsigned)(rs.body_us[1] / nr), (unsigned)(rs.end_us[1] / nr));
+                    LOG("gpu3d: 10 s: 60 fps mix: pairing %uus per new frame (%u), mixing %uus "
+                        "per in-between draw (%u)",
+                        (unsigned)(rs.pairs ? rs.pair_us / rs.pairs : 0), (unsigned)rs.pairs,
+                        (unsigned)(rs.mixats ? rs.mixat_us / rs.mixats : 0), (unsigned)rs.mixats);
                 }
                 if (rs.textures_decoded)
                     LOG("gpu3d: 10 s: %u textures decoded (%u live), %u ms decoding in parallel, "

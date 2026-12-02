@@ -92,6 +92,16 @@ typedef struct {
      * sky), paired by place alone; and the runs left to B because a nearer one took their A */
     uint32_t mix_uv_moved, mix_runs_lost;
     uint32_t mix_snapped; /* particle vertices left where B has them (a jump, or w <= 0) */
+    /* where a draw's time goes (always on: a few clock reads a draw). Draws with the polygon
+     * loop (states, texture lookups, grouping, the draw calls) and replays of the last one's
+     * batches (the draw calls alone): their counts and times by step, clear and uniforms,
+     * the vertex upload, the polygons or the replay, the GL state put back; the polygons,
+     * vertices and batches of the fresh ones; per new frame the vertex pairing of the 60 fps
+     * mix, and the mixing at each in-between draw */
+    uint32_t fresh, replays;
+    uint32_t setup_us[2], upload_us3[2], body_us[2], end_us[2];
+    uint32_t polys, verts, fresh_batches;
+    uint32_t pair_us, pairs, mixat_us, mixats;
 } KhGpu3dStats;
 void kh_gpu3d_take_stats(KhGpu3dStats *out);
 /* a frame's 3D in one line of the log (the trace after an enemy's defeat, game.c) */

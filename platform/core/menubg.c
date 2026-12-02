@@ -16,6 +16,16 @@
 #include "stb_image.h"
 #pragma GCC diagnostic pop
 
+uint8_t *menu_logo_load(int *w, int *h)
+{
+    return stbi_load("app0:assets/titlescreen/logo.png", w, h, NULL, 4);
+}
+
+uint8_t *menu_marker_load(int *w, int *h)
+{
+    return stbi_load("app0:assets/titlescreen/marker.png", w, h, NULL, 4);
+}
+
 /* The picture behind the title's menus in the single screen (config single_screen): the one
  * packed with the port (the build's assets/titlescreen/bg.png, app0:), else the player's own
  * (ux0:data/khdays/menu_bg.png or .jpg), scaled to cover w x h and cropped in the middle. NULL

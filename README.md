@@ -37,13 +37,29 @@ or No$GBA, and DeSmuME `.dsv` files, can be copied there.
 
 Settings: `ux0:data/khdays/config.ini`, or in game with **L+R+Select**.
 
-Single screen (port menu, beta): before the game, the title's menu is shown on the left over a
-picture: `assets/titlescreen/bg.png` when the VPK was built with one (packed as
-`app0:assets/titlescreen/bg.png`; the folder is not in the repository), else your own,
-`ux0:data/khdays/menu_bg.png` (or `.jpg`). Characters on the right half of the picture stay
-clear of the menu. Out of the field, a scene whose bottom screen stays black (a dialogue) shows
+Single screen (port menu, beta): the startup cards appear one by one in the centre. The title
+uses the Days LiveArea launch logo (`art_src/startup.png`) over the existing title art
+(`assets/titlescreen/bg.png`), with Re:coded's menu bars and cursor. The build can read the
+cursor from a local `../coded.nds`; it does not require that cartridge to run on Vita.
+The picture may also be supplied as `ux0:data/khdays/menu_bg.png` (or `.jpg`) when the VPK
+has no bundled background. Out of the field, a scene whose bottom screen stays black (a dialogue) shows
 the top screen alone, widescreen; anything on the bottom screen brings your own layout back.
 The world / mission selection shows the world over the whole display and the list beside it.
+In SIMPLE and DETAIL, the Story and Mission Mode hubs share a Vita layout. Navigation is on
+the left, the live character model is in the centre, and the cartridge portrait and live
+stats are on the right. The selected option's help and both currencies are in the footer.
+Use the D-pad or stick to navigate the hub. The game handles the buttons, sound effects and
+music, and opening an option takes you to its game page.
+Panels keeps the game's equipment grid and inventory. Triangle (the configured DS X button)
+swaps the large status and abilities panes. While the abilities pane has focus, the game's
+cursor is on the list: Up and Down scroll it, the selected ability's description is shown under
+it, and Triangle or Cancel brings focus back to the equipment. The list also takes touch: tap an
+ability to focus and select it, or drag along the list to scroll. The button icons in the game's
+text and in the footers follow `button_icons` (PlayStation symbols or the DS's letters). The camps' Save
+page and the title's Load page each present the game's three original save slots; on Load,
+Triangle (the DS X button) deletes the selected save after the game's confirmation.
+See the [One Screen menu documentation](docs/one-screen-menus.md) for controls, asset sources
+and hardware verification status.
 
 Partner swap (port menu, PARTNER tab, experimental): touch the partner's HUD in a story mission
 to play as the partner, with its own magic and items, the stats of Roxas's weapon and his

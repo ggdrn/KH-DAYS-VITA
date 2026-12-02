@@ -5,6 +5,8 @@
 #define KH_VIDEO_H
 
 #include <stdint.h>
+#include "camp.h"
+#include "title.h"
 
 #define DS_SCREEN_W 256
 #define DS_SCREEN_H 192
@@ -36,11 +38,15 @@ void video_set_single_screen(int on);
 /* config single_screen before the game (the title's overlay): one screen at a time, the
  * title's menu on the left over the player's picture (ux0:data/khdays/menu_bg.png). */
 void video_set_single_menus(int on);
+void video_set_title(const KhTitleView *view, int screen, uint16_t brightness);
 /* config single_screen out of the field's action: a scene whose bottom screen is black (a
  * dialogue) shown as the top screen alone over the display; the world / mission selection as
  * the top screen over the display and the bottom one (the list) beside it, on the right. */
 void video_set_single_scene(int on);
 void video_set_single_select(int on);
+/* The shared camp view, using the game's interactive menu and status panel. */
+void video_set_single_camp(const KhCampView *view, int engine_a_screen, uint16_t master_bright);
+int video_camp_panels_active(void);
 /* The bottom screen's picture is all black: as the small screen it is left out (a black box in
  * the corner during the field's conversations looked like a fault). */
 void video_set_inset_blank(int blank);

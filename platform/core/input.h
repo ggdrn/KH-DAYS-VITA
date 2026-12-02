@@ -26,6 +26,8 @@ typedef struct {
     uint16_t extkeys;  /* the ARM7's word at 0x027fffa8: X/Y/debug active low, hinge open */
     int touching;
     int touch_x, touch_y; /* DS pixels, 0..255 / 0..191 */
+    int front_touching;   /* the front panel itself, in Vita pixels (960x544) */
+    int front_x, front_y;
     int port_menu;        /* port hotkey L+R+Select: open/close the port menu (edge-triggered) */
     int fast_forward;     /* port hotkey L+R+Square: fast-forward on/off (edge-triggered) */
     uint32_t vita_buttons; /* the Vita's buttons as held (SCE_CTRL_*), for the port menu */

@@ -1,6 +1,7 @@
 #include "video.h"
 
 #include "config.h"
+#include "font8x8.h"
 #include "log.h"
 #include "menubg.h"
 #include "paths.h"
@@ -180,6 +181,27 @@ static const char s_compose_fs[] =
     /* the 2D (HUD) kept 4:3 in the middle of a widescreen 3D: beside it, the 3D */
     "    float4 b = tex2D(u2d, v2d);\n"
     "    float4 t = tex2D(u3d, v3d);\n"
+    "#ifdef PANEL\n"
+    /* Re:coded Vita's title bar and literal-alpha art modes. */
+    "    if (uPanel.x > 7.5) {\n"
+    "        float selected = step(8.5, uPanel.x);\n"
+    "        float2 p = vUv * uPanel.zw;\n"
+    "        float2 e = min(p, uPanel.zw - p);\n"
+    "        float d = min(min(e.x, e.y), (e.x + e.y - 4.0) * 0.7071);\n"
+    "        float3 lead = lerp(float3(0.26, 0.27, 0.30), float3(0.79, 0.29, 0.09), selected);\n"
+    "        float3 end = lerp(float3(0.42, 0.43, 0.46), float3(0.68, 0.45, 0.13), selected);\n"
+    "        float3 ink = lerp(lead, end, vUv.x) + 0.025 * (0.5 - vUv.y);\n"
+    "        if (uBright.x > 1.5) ink *= 1.0 - uBright.y;\n"
+    "        else if (uBright.x > 0.5) ink += (1.0 - ink) * uBright.y;\n"
+    "        return float4(ink, saturate(d + 0.5));\n"
+    "    }\n"
+    "    if (uPanel.x > 6.5) {\n"
+    "        float3 ink = b.rgb;\n"
+    "        if (uBright.x > 1.5) ink *= 1.0 - uBright.y;\n"
+    "        else if (uBright.x > 0.5) ink += (1.0 - ink) * uBright.y;\n"
+    "        return float4(ink, b.a);\n"
+    "    }\n"
+    "#endif\n"
     "    if (v2d.x < 0.0 || v2d.x > 1.0)\n"
     /* Outside the 4:3 HUD there is no 2D texel to carry BG0's brightness code.
      * Recreate that code during pause; the centre already carries it and must not
@@ -741,10 +763,11 @@ static void compose_pass(const float *v, GLuint tex2d, int flip2d, GLuint tex3d,
                 SET(g->hole[h], glUniform4f(g->hole[h], 2.0f, 2.0f, 2.0f, 2.0f));
         }
     }
-    /* Vita pixels per DS pixel, from the quad's height */
+    /* Vita pixels per DS pixel, including passes that sample part of a screen. */
     SET(g->filt, glUniform2f(g->filt, filter == FILTER_2D && !(video_gpu_test & 1)
                                           ? (float)kh_config.filter_2d : 0.0f,
-                             fabsf(v[1] - v[9]) * (DISPLAY_H / 2.0f) / 192.0f));
+                             fabsf(v[1] - v[9]) * (DISPLAY_H / 2.0f) /
+                                 (fabsf(v[3] - v[11]) * DS_SCREEN_H)));
     SET(g->panel, glUniform4f(g->panel, s_panel[0], s_panel[1], s_panel[2], s_panel[3]));
     SET(g->panel_rect, glUniform4f(g->panel_rect, s_panel_rect[0], s_panel_rect[1],
                                    s_panel_rect[2], s_panel_rect[3]));
@@ -784,16 +807,38 @@ static void compose_pass(const float *v, GLuint tex2d, int flip2d, GLuint tex3d,
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 }
 
-static void screen_quad(int screen, float *v)
+static void region_quad(const ScreenRect *r, float src_top, float src_bottom, float *v)
 {
-    const ScreenRect *r = &s_rect[screen];
     const float x0 = r->x / (DISPLAY_W / 2.0f) - 1.0f, x1 = (r->x + r->w) / (DISPLAY_W / 2.0f) - 1.0f;
     const float y0 = 1.0f - r->y / (DISPLAY_H / 2.0f), y1 = 1.0f - (r->y + r->h) / (DISPLAY_H / 2.0f);
-    const float q[] = { x0, y0, 0, 0, x1, y0, 1, 0, x0, y1, 0, 1, x1, y1, 1, 1 };
+    const float q[] = { x0, y0, 0, src_top, x1, y0, 1, src_top,
+                        x0, y1, 0, src_bottom, x1, y1, 1, src_bottom };
     memcpy(v, q, sizeof(q));
 }
 
+static void screen_quad(int screen, float *v)
+{
+    region_quad(&s_rect[screen], 0.0f, 1.0f, v);
+}
+
 static int s_scene, s_select; /* (below, with the single screen) */
+static KhTitleView s_title;
+static int s_title_screen;
+static uint16_t s_title_brightness;
+static GLuint s_title_logo, s_title_marker[2], s_title_label[6];
+static int s_title_logo_w, s_title_logo_h, s_title_tried;
+enum { TITLE_LABEL_W = 256, TITLE_LABEL_H = 10 };
+static int s_camp, s_camp_native;
+static int s_camp_panels; /* 0 inactive, 1 top DS screen, 2 touch DS screen */
+static KhCampView s_camp_view;
+static uint16_t s_camp_master;
+/* Both hubs put the help canvas at tile row 19 (Ov025_Hub_SetupTextSurfaces
+ * and Ov008_SetupMenuSurfaces). Move the entire band, including its prompts. */
+enum { CAMP_FOOTER_Y = 19 * 8, CAMP_MENU_WIDTH = 544 };
+static const ScreenRect s_camp_footer = {
+    (DISPLAY_W - CAMP_MENU_WIDTH) / 2, 423, CAMP_MENU_WIDTH,
+    (DS_SCREEN_H - CAMP_FOOTER_Y) * CAMP_MENU_WIDTH / DS_SCREEN_W,
+};
 /* config single_screen in a scene (s_scene): the bottom screen while it shows something (a
  * scene of its own: Sora, a video), in the middle of the display over the widescreen top one,
  * 70 % of the display's height and half see-through; faded in and out over some 8 frames
@@ -1215,6 +1260,18 @@ static ScreenRect inset_rect(void)
 
 static void compute_layout(void)
 {
+    if (s_title.mode) {
+        s_rect[s_title_screen] = (ScreenRect){118, 0, 724, DISPLAY_H};
+        s_rect[1 - s_title_screen] = (ScreenRect){0, 0, 0, 0};
+        s_inset = -1;
+        return;
+    }
+    if (s_camp) {
+        s_rect[0] = (ScreenRect){392, 59, CAMP_MENU_WIDTH, CAMP_FOOTER_Y * CAMP_MENU_WIDTH / DS_SCREEN_W};
+        s_rect[1] = (ScreenRect){24, 89, 352, 264};
+        s_inset = -1;
+        return;
+    }
     switch (s_layout) {
     case LAYOUT_TOP_MAIN:
         /* the top screen over the whole display (16:9), or in its own 4:3 (config aspect),
@@ -1264,6 +1321,31 @@ static void compute_layout(void)
                         : (ScreenRect){ 0, 0, 0, 0 };
         s_inset = -1;
     }
+}
+
+void video_set_single_camp(const KhCampView *view, int engine_a_screen, uint16_t master_bright)
+{
+    s_camp_master = master_bright;
+    s_camp_native = view && s_compose && camp_font_ready();
+    const int on = s_camp_native || (s_compose && view && view->page == CAMP_HUB);
+    const int panels = s_camp_native && view->page == CAMP_PANELS ? 1 + engine_a_screen : 0;
+    if (panels != __atomic_load_n(&s_camp_panels, __ATOMIC_RELAXED)) {
+        __atomic_store_n(&s_camp_panels, panels, __ATOMIC_RELEASE);
+        if (panels)
+            LOG("video: Panels One Screen, grid on DS %s screen", panels == 2 ? "touch" : "top");
+    }
+    if (s_camp_native)
+        s_camp_view = *view;
+    if (on == s_camp)
+        return;
+    s_camp = on;
+    compute_layout();
+    LOG("video: single screen camp %s", on ? "open" : "closed");
+}
+
+int video_camp_panels_active(void)
+{
+    return __atomic_load_n(&s_camp_panels, __ATOMIC_ACQUIRE) != 0;
 }
 
 void video_set_scene_bottom(int on)
@@ -1321,15 +1403,8 @@ void video_set_single_menus(int on)
     compute_layout();
 }
 
-/* One layout from the first logo to the game, never switched (0.7.31 showed whichever screen
- * had something on it, and the title kept changing its layout): the bottom screen (the title's
- * menu) on the left, under the picture's logo and clear of its characters, the top one not
- * shown */
-static void menus_layout(void)
+static void ensure_menu_background(void)
 {
-    s_rect[0] = (ScreenRect){ 0, 0, 0, 0 };
-    s_rect[1] = (ScreenRect){ 48, 196, 384, 288 };
-    s_inset = -1;
     if (!s_menubg_tried) {
         uint32_t *px;
         s_menubg_tried = 1;
@@ -1341,9 +1416,84 @@ static void menus_layout(void)
             free(px);
         }
     }
+}
+
+static void menus_layout(void)
+{
+    s_rect[0] = (ScreenRect){0, 0, 0, 0};
+    s_rect[1] = (ScreenRect){48, 196, 384, 288};
+    s_inset = -1;
+    ensure_menu_background();
     if (s_menus_layout != 2)
         LOG("video: single screen before the game: the menu over the picture");
     s_menus_layout = 2;
+}
+
+static GLuint title_texture(int w, int h, const void *pixels, int filtering)
+{
+    const GLuint tex = new_texture(w, h, filtering);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    return tex;
+}
+
+static void load_title_art(void)
+{
+    static const char *const names[5][6] = {
+        {"STORY MODE", "MISSION MODE", "THEATER MODE", "NEW GAME", "CONTINUE", "SOLO"},
+        {"MODE HISTOIRE", "MODE MISSIONS", "MODE THEATRE", "NOUVELLE PARTIE", "CONTINUER", "SOLO"},
+        {"STORY-MODUS", "MISSIONSMODUS", "KINO-MODUS", "NEUES SPIEL", "FORTSETZEN", "SOLO"},
+        {"STORIA", "MISSIONI", "TEATRO", "NUOVA PARTITA", "CONTINUA", "UN GIOCATORE"},
+        {"MODO HISTORIA", "MODO MISIONES", "MODO TEATRO", "NUEVA PARTIDA", "CONTINUAR", "UN JUGADOR"},
+    };
+    s_title_tried = 1;
+    ensure_menu_background();
+    uint8_t *logo = menu_logo_load(&s_title_logo_w, &s_title_logo_h);
+    if (logo) {
+        s_title_logo = title_texture(s_title_logo_w, s_title_logo_h, logo, GL_LINEAR);
+        free(logo);
+    }
+
+    int w, h;
+    uint8_t *marker = menu_marker_load(&w, &h);
+    if (marker && w == 16 && h == 16) {
+        s_title_marker[1] = title_texture(w, h, marker, GL_NEAREST);
+        for (int i = 0; i < w * h * 4; i += 4)
+            marker[i] = marker[i + 1] = marker[i + 2] =
+                (marker[i] + marker[i + 1] + marker[i + 2]) / 3;
+        s_title_marker[0] = title_texture(w, h, marker, GL_NEAREST);
+    }
+    free(marker);
+
+    const int locale = kh_config.language >= 1 && kh_config.language <= 5 ? kh_config.language - 1 : 0;
+    for (unsigned row = 0; row < sizeof(s_title_label) / sizeof(s_title_label[0]); ++row) {
+        uint32_t pixels[TITLE_LABEL_W * TITLE_LABEL_H] = {0};
+        const char *text = names[locale][row];
+        for (int i = 0; text[i] && i < TITLE_LABEL_W / 8 - 1; ++i) {
+            const uint8_t *glyph = font8x8_basic[(unsigned char)text[i] - ' '];
+            for (int y = 0; y < 8; ++y) {
+                for (int x = 0; x < 8; ++x) {
+                    if (glyph[y] & (1u << x)) {
+                        pixels[(y + 1) * TITLE_LABEL_W + i * 8 + x + 1] = 0xd0202730u;
+                        pixels[y * TITLE_LABEL_W + i * 8 + x] = 0xfff9fbffu;
+                    }
+                }
+            }
+        }
+        s_title_label[row] = title_texture(TITLE_LABEL_W, TITLE_LABEL_H, pixels, GL_NEAREST);
+    }
+}
+
+void video_set_title(const KhTitleView *view, int screen, uint16_t brightness)
+{
+    const int mode = view && s_compose ? view->mode : TITLE_NONE;
+    const int changed = mode != s_title.mode || (mode && screen != s_title_screen);
+    s_title = mode ? *view : (KhTitleView){0};
+    s_title_screen = screen;
+    s_title_brightness = brightness;
+    if (mode == TITLE_MENU && !s_title_tried)
+        load_title_art();
+    if (changed)
+        compute_layout();
 }
 
 /* the player's picture over the whole display (the menus' background) */
@@ -1425,6 +1575,21 @@ int video_map_top(int px, int py, int *x, int *y)
 {
     const ScreenRect *r = &s_rect[0];
     float u;
+    if (s_title.mode || s_camp_native)
+        return 0;
+    if (s_camp) {
+        int start = 0, height = CAMP_FOOTER_Y;
+        if (py >= s_camp_footer.y) {
+            r = &s_camp_footer;
+            start = CAMP_FOOTER_Y;
+            height = DS_SCREEN_H - CAMP_FOOTER_Y;
+        }
+        if (px < r->x || px >= r->x + r->w || py < r->y || py >= r->y + r->h)
+            return 0;
+        *x = (px - r->x) * DS_SCREEN_W / r->w;
+        *y = start + (py - r->y) * height / r->h;
+        return 1;
+    }
     if (!r->w || !r->h || px < r->x || px >= r->x + r->w || py < r->y || py >= r->y + r->h)
         return 0;
     if (s_inset == 0 && video_on_inset(px, py))
@@ -1456,6 +1621,16 @@ int video_on_inset(int px, int py)
 int video_map_touch(int px, int py, int *x, int *y)
 {
     const ScreenRect *r = &s_rect[1];
+    if (__atomic_load_n(&s_camp_panels, __ATOMIC_ACQUIRE) == 2) {
+        if (px < CAMP_GRID_X || px >= CAMP_GRID_X + CAMP_GRID_W ||
+            py < CAMP_GRID_Y || py >= CAMP_GRID_Y + CAMP_GRID_H)
+            return 0;
+        *x = (px - CAMP_GRID_X) * DS_SCREEN_W / CAMP_GRID_W;
+        *y = (py - CAMP_GRID_Y) * DS_SCREEN_H / CAMP_GRID_H;
+        return 1;
+    }
+    if (s_title.mode || s_camp_native)
+        return 0;
     if (s_single) {
         /* a panel is the bottom screen under it: a touch there is a touch on the DS's */
         int i;
@@ -1579,6 +1754,141 @@ static void draw_quad(const ScreenRect *r)
     glVertexPointer(2, GL_FLOAT, 0, pos);
     glTexCoordPointer(2, GL_FLOAT, 0, uv);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+/* Original frame for the Vita's camp view. The DS images are composed over it
+ * using the same renderer as other screens, including the GPU's model texture. */
+static void draw_camp_frame(void)
+{
+    const ScreenRect *menu = &s_rect[0], *status = &s_rect[1];
+    const struct {
+        ScreenRect area;
+        uint32_t top, bottom;
+    } fills[] = {
+        {{0, 0, DISPLAY_W, DISPLAY_H}, 0x1b1919, 0x080808},
+        {{0, 42, DISPLAY_W, 2}, 0x51373a, 0x51373a},
+        {{0, 411, DISPLAY_W, DISPLAY_H - 411}, 0x2a2121, 0x110d0d},
+        {{menu->x - 4, menu->y - 4, menu->w + 8, menu->h + 8}, 0x88353a, 0x23191a},
+        {{status->x - 4, status->y - 4, status->w + 8, status->h + 8}, 0x7c4343, 0x241a1a},
+        {{s_camp_footer.x - 4, s_camp_footer.y - 4, s_camp_footer.w + 8, s_camp_footer.h + 8},
+         0x623132, 0x23191a},
+        {{menu->x - 4, menu->y - 4, 76, 3}, 0xe44f54, 0xe44f54},
+        {{status->x - 4, status->y - 4, 56, 3}, 0xcb9a58, 0xcb9a58},
+    };
+    enum { FILL_COUNT = sizeof(fills) / sizeof(fills[0]) };
+    float pos[FILL_COUNT * 6][2], colour[FILL_COUNT * 6][4];
+    const int mode = s_camp_master >> 14;
+    const int level = s_camp_master & 31;
+    const float fade = (mode == 1 || mode == 2) ? (level > 16 ? 16 : level) / 16.0f : 0.0f;
+    static const int right[6] = {0, 1, 0, 1, 1, 0}, bottom[6] = {0, 0, 1, 0, 1, 1};
+    for (int i = 0; i < FILL_COUNT; ++i) {
+        const ScreenRect *r = &fills[i].area;
+        for (int j = 0; j < 6; ++j) {
+            const int v = i * 6 + j;
+            const uint32_t rgb = bottom[j] ? fills[i].bottom : fills[i].top;
+            pos[v][0] = r->x + right[j] * r->w;
+            pos[v][1] = r->y + bottom[j] * r->h;
+            for (int c = 0; c < 3; ++c) {
+                const float channel = ((rgb >> (16 - c * 8)) & 255) / 255.0f;
+                colour[v][c] = channel * (1.0f - fade) + (mode == 1 ? fade : 0.0f);
+            }
+            colour[v][3] = 1.0f;
+        }
+    }
+    glDisable(GL_TEXTURE_2D);
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glEnableClientState(GL_COLOR_ARRAY);
+    glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+    glVertexPointer(2, GL_FLOAT, 0, pos);
+    glColorPointer(4, GL_FLOAT, 0, colour);
+    glDrawArrays(GL_TRIANGLES, 0, FILL_COUNT * 6);
+    glDisableClientState(GL_COLOR_ARRAY);
+    glDisableClientState(GL_VERTEX_ARRAY);
+    glEnable(GL_TEXTURE_2D);
+}
+
+static void draw_camp_top(void)
+{
+    const int bank = s_show_bank[0];
+    const int capture = bank >= 0;
+    const GLuint tex = capture ? s_cap_tex[s_bank_slot[bank]] : s_tex_cur(0);
+    const GLuint model = !capture && s_3d_screen == 0 ? s_3d_tex : 0;
+    const uint16_t bright = capture ? s_show_bright[0] : model ? s_3d_bright : 0;
+    const int filter = capture ? FILTER_LINEAR : FILTER_2D;
+    const float split = (float)CAMP_FOOTER_Y / DS_SCREEN_H;
+    float v[16];
+    region_quad(&s_rect[0], 0.0f, split, v);
+    compose_pass(v, tex, capture, model, bright, 0, 1.0f, 1.0f, filter);
+    region_quad(&s_camp_footer, split, 1.0f, v);
+    compose_pass(v, tex, capture, model, bright, 0, 1.0f, 1.0f, filter);
+}
+
+static void title_layer(GLuint tex, ScreenRect rect, int bright, int filter, float style)
+{
+    float quad[16];
+    region_quad(&rect, 0, 1, quad);
+    s_panel[0] = style;
+    s_panel[2] = rect.w;
+    s_panel[3] = rect.h;
+    compose_pass(quad, tex, 0, 0, bright, 0, 1.0f, 1.0f, filter);
+    memset(s_panel, 0, sizeof(s_panel));
+}
+
+static void draw_title(void)
+{
+    if (s_title.mode != TITLE_MENU || !s_menubg_tex) {
+        /* 2D screen textures already include their engine's master brightness. */
+        const int bank = s_show_bank[s_title_screen], capture = bank >= 0;
+        const GLuint tex = capture ? s_cap_tex[s_bank_slot[bank]] : s_tex_cur(s_title_screen);
+        const GLuint model = !capture && s_title_screen == s_3d_screen ? s_3d_tex : 0;
+        const uint16_t bright = capture ? s_show_bright[s_title_screen] : model ? s_3d_bright : 0;
+        float quad[16];
+        screen_quad(s_title_screen, quad);
+        compose_pass(quad, tex, capture, model, bright, 0, 1.0f, 1.0f,
+                     capture ? FILTER_LINEAR : FILTER_2D);
+        return;
+    }
+
+    title_layer(s_menubg_tex, (ScreenRect){0, 0, DISPLAY_W, DISPLAY_H},
+                s_title_brightness, FILTER_LINEAR, 0);
+    /* The white gate image covers the old small logo on the stock background.
+     * It stays in the left third, away from the illustration. */
+    if (s_title_logo) {
+        const int logo_w = 350;
+        const int logo_h = logo_w * s_title_logo_h / s_title_logo_w;
+        title_layer(s_title_logo, (ScreenRect){28, 0, logo_w, logo_h},
+                    s_title_brightness, FILTER_LINEAR, 7);
+    }
+
+    /* Same row dimensions and bottom anchor as the Re:coded Vita title. */
+    enum { BUTTON_H = 34, BUTTON_STEP = 42, BUTTON_BOTTOM = DISPLAY_H - 66 };
+    for (unsigned row = 0; row < s_title.rows; ++row) {
+        const int active = row == s_title.cursor;
+        const int top = BUTTON_BOTTOM - BUTTON_H - (s_title.rows - 1 - row) * BUTTON_STEP;
+        const ScreenRect button = {44, top, 304, BUTTON_H};
+        title_layer(s_clear_tex, button, s_title_brightness, FILTER_TEXEL, active ? 9 : 8);
+        if (s_title_marker[active]) {
+            title_layer(s_title_marker[active], (ScreenRect){button.x + 10, button.y + 9, 16, 16},
+                        s_title_brightness, FILTER_TEXEL, 7);
+        }
+        title_layer(s_title_label[s_title.option[row]], (ScreenRect){button.x + 36, button.y + 8, 258, 18},
+                    s_title_brightness, FILTER_TEXEL, 7);
+    }
+}
+
+static void draw_camp_grid(int screen)
+{
+    /* The game draws and operates the grid, categories, inventory and panel
+     * help together on engine A. Keep the whole interactive surface. */
+    const ScreenRect grid = {CAMP_GRID_X, CAMP_GRID_Y, CAMP_GRID_W, CAMP_GRID_H};
+    const int bank = s_show_bank[screen], capture = bank >= 0;
+    const unsigned tex = capture ? s_cap_tex[s_bank_slot[bank]] : s_tex_cur(screen);
+    const unsigned model = !capture && s_3d_screen == screen ? s_3d_tex : 0;
+    const uint16_t bright = capture ? s_show_bright[0] : model ? s_3d_bright : 0;
+    float quad[16];
+    region_quad(&grid, 0, 1, quad);
+    compose_pass(quad, tex, capture, model, bright, 0, 1.0f, 1.0f,
+                 capture ? FILTER_LINEAR : FILTER_2D);
 }
 
 /* the single-screen panels: each its rectangle of the bottom screen, over the top one */
@@ -1854,16 +2164,26 @@ void video_present(const uint32_t *top, const uint32_t *bottom)
         s_pending = -1;
         compute_layout();
     }
-    if (s_menus && !s_single)
+    if (!s_camp && !s_title.mode && s_menus && !s_single)
         menus_layout();
     if (s_cap.pending)
         run_capture();
     seg_mark(0);
 
     glViewport(0, 0, DISPLAY_W, DISPLAY_H);
-    glClearColor(0, 0, 0, 1);
+    const float white = s_title.mode == TITLE_CARD ? 1.0f : 0.0f;
+    glClearColor(white, white, white, 1);
     glClear(GL_COLOR_BUFFER_BIT);
-    if (s_menus && !s_single && s_menus_layout == 2)
+    if (s_camp_native) {
+        if (s_camp_view.page == CAMP_PANELS)
+            camp_draw_panels(&s_camp_view, s_camp_master);
+        else if (s_camp_view.page == CAMP_HUB)
+            camp_draw(&s_camp_view, s_3d_screen == 0 ? s_3d_tex : 0, s_3d_hofs, s_camp_master);
+        else
+            camp_draw_save(&s_camp_view, s_camp_master);
+    } else if (s_camp)
+        draw_camp_frame();
+    else if (!s_title.mode && s_menus && !s_single && s_menus_layout == 2)
         draw_menubg();
     seg_mark(1);
     for (k = 0; k < 2; k++) {
@@ -1873,9 +2193,19 @@ void video_present(const uint32_t *top, const uint32_t *bottom)
             upload_screen(i, src[i]);
         /* the single screen's field HUD: the top screen's 2D left out where its pieces come from */
         s_holes_on = s_single && s_npieces && i == 0;
-        draw_screen(i);
+        if (!s_title.mode && !s_camp_native) {
+            if (s_camp && i == 0)
+                draw_camp_top();
+            else
+                draw_screen(i);
+        }
         s_holes_on = 0;
     }
+    if (s_title.mode)
+        draw_title();
+    const int panels = __atomic_load_n(&s_camp_panels, __ATOMIC_RELAXED);
+    if (panels)
+        draw_camp_grid(panels - 1);
     if (s_single && s_compose) {
         /* the field HUD's pieces, over the top screen and the panels: the first on top */
         for (k = s_npieces - 1; k >= 0; k--)

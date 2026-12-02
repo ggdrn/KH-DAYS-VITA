@@ -383,6 +383,9 @@ void input_poll(InputState *out)
         /* front panel reports 1920x1088 */
         const int px = touch.report[0].x / 2, py = touch.report[0].y / 2;
         int x, y;
+        out->front_touching = 1;
+        out->front_x = px;
+        out->front_y = py;
         if (!s_front_down) {
             /* a touch that lands on the small screen swaps the screens; the whole touch,
              * until the finger lifts, then belongs to that gesture */
