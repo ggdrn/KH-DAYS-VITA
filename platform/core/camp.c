@@ -943,3 +943,62 @@ void camp_draw_save(const KhCampView *v, uint16_t brightness)
     batch(atlas, 0);
     draw_fade(brightness);
 }
+
+/* New Game: the three difficulties on the left as the Save/Load slots, the selected one's
+ * description on the right, the game's confirmation in the footer. The text is the game's. */
+void camp_draw_newgame(const KhCampView *v, uint16_t brightness)
+{
+    const int lang = language_index(v);
+    page_background();
+    for (int i = 0; i < CAMP_DIFFICULTIES; ++i) {
+        const int y = 102 + 108 * i, active = v->selected == i, faded = v->question && !active;
+        panel(25, y + 4, 400, 91, 21, 0x0b0a0a, 0x0b0a0a);
+        panel(24, y, 402, 91, 21, active ? 0xed4249 : faded ? 0x3a3334 : 0x625757,
+              active ? 0x7c171c : faded ? 0x221d1f : 0x383035);
+        panel(27, y + 3, 396, 85, 18, active ? 0x922027 : faded ? 0x1d1a1b : 0x302c2d,
+              active ? 0x4d1117 : faded ? 0x121011 : 0x1b1819);
+        panel(29, y + 6, active ? 5 : 2, 78, 0, active ? GOLD : 0x53494a, active ? RED_EDGE : 0x332a2c);
+        for (int pip = 0; pip < CAMP_DIFFICULTIES; ++pip) {
+            const unsigned on = pip <= i ? (active ? GOLD : faded ? 0x6a5a40 : 0xb89a5c) : 0x2a2425;
+            panel(312 + pip * 26, y + 38, 18, 18, 5, on, pip <= i ? (active ? 0xc9922f : 0x4a3b28) : 0x1a1617);
+        }
+    }
+    panel(448, 86, 488, 352, 17, 0x605052, 0x2b2224);
+    panel(451, 89, 482, 346, 15, 0x1e191b, 0x0e0d0d);
+    panel(476, 154, 190, 3, 0, RED_EDGE, 0x6d161a);
+    if (v->notice[0])
+        panel(476, 362, 3, 50, 0, RED_EDGE, 0x6d161a);
+    if (v->question) {
+        panel(657, 501, 127, 28, 8, v->yes ? 0xad292f : 0x392d2f, 0x351b20);
+        panel(793, 501, 127, 28, 8, v->yes ? 0x392d2f : 0xad292f, 0x351b20);
+    }
+    batch(0, 0);
+
+    label(v->heading[0] ? v->heading : game_mode[lang], 24, 41, 2.08f, 400, TEXT, 0);
+    if (v->prompt[0])
+        label(v->prompt, 936, 42, 1.12f, 440, DIM, 2);
+    for (int i = 0; i < CAMP_DIFFICULTIES; ++i) {
+        const int y = 102 + 108 * i, active = v->selected == i, faded = v->question && !active;
+        label(v->mode_name[i][0] ? v->mode_name[i] : difficulty[lang][i], 58, y + 57, 1.62f, 240,
+              active ? GOLD : faded ? MUTED : TEXT, 0);
+    }
+    const int s = v->selected;
+    label(v->mode_name[s][0] ? v->mode_name[s] : difficulty[lang][s], 476, 140, 1.86f, 430, GOLD, 0);
+    paragraph(v->mode_help[s], 476, 200, 432, 1.28f, 30, 5, TEXT);
+    if (v->notice[0])
+        paragraph(v->notice, 490, 380, 418, 1.02f, 22, 2, RED_TEXT);
+
+    if (v->question) {
+        if (v->description[0])
+            label(v->description, 26, 506, 1.18f, 610, TEXT, 0);
+        label(v->answer[0][0] ? v->answer[0] : yes[lang], 720, 520, 1.11f, 108, v->yes ? GOLD : TEXT, 1);
+        label(v->answer[1][0] ? v->answer[1] : no[lang], 855, 520, 1.11f, 108, v->yes ? TEXT : GOLD, 1);
+    } else if (!v->busy) {
+        button_mark(0, 706, 520, 1.05f, 49, GOLD);
+        ascii("OK", 718, 520, 1.05f, 99, TEXT, 0);
+        button_mark(1, 852, 520, 1.05f, 49, RED_TEXT);
+        label(cancel[lang], 864, 520, 1.05f, 72, TEXT, 0);
+    }
+    batch(atlas, 0);
+    draw_fade(brightness);
+}

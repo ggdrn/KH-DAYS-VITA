@@ -16,9 +16,35 @@ extern void Ov000_TickFadeThenPublishContext(void), Ov000_FadeOutAndStartMovie(v
 extern void Ov000_ReentryState(void), Ov000_TickBootFadeIn(void);
 extern void Ov000_StartMovieFromMenuRow(void), Ov000_WaitSubSceneThenMenu(void);
 extern void Ov000_LeaveTitleForScene(void), Ov000_WaitLaunchedSceneThenMenu(void);
-extern void Ov000_FinishMoviePlayback_2(void);
+extern void Ov000_FinishMoviePlayback_2(void), Ov000_FinishMoviePlayback(void);
 
 typedef void (*Update)(void);
+
+/* The title scene's current state, or NULL out of it. */
+static Update title_update(void)
+{
+    if (!kh_overlay_loaded(0) || gSceneCtl[2] != 1)
+        return 0;
+    const uintptr_t object = gSceneCtl[0];
+    if (!kh_is_game_heap(object, 0x24))
+        return 0;
+    return *(const volatile Update *)(object + 0x14);
+}
+
+/* Ov000_TickFadeThenPublishContext hands over to Theater Mode's own scene object (its list,
+ * its movies through ov024, and the opening or ov011 it launches) and waits in
+ * Ov000_FinishMoviePlayback until the list closes. */
+int kh_title_theater(void)
+{
+    return title_update() == Ov000_FinishMoviePlayback;
+}
+
+/* The opening movie: ov012 alone as scene 11 (after New Game), or launched by the idle title
+ * (Ov000_FadeOutAndStartMovie, then Ov000_FinishMoviePlayback_2). Not when Theater plays it. */
+int kh_title_opening(void)
+{
+    return kh_overlay_loaded(12) && !kh_title_theater();
+}
 
 int kh_title_read(KhTitleView *view)
 {
@@ -47,7 +73,7 @@ int kh_title_read(KhTitleView *view)
     /* Movies and the scenes the title launches keep their own pictures. */
     if (update == Ov000_StartMovieFromMenuRow || update == Ov000_WaitSubSceneThenMenu ||
         update == Ov000_LeaveTitleForScene || update == Ov000_WaitLaunchedSceneThenMenu ||
-        update == Ov000_FinishMoviePlayback_2 || kh_overlay_loaded(11) || kh_overlay_loaded(12) ||
+        update == Ov000_FinishMoviePlayback_2 || update == Ov000_FinishMoviePlayback || kh_overlay_loaded(11) || kh_overlay_loaded(12) ||
         kh_overlay_loaded(24))
         return 0;
 

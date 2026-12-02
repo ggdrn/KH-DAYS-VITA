@@ -2179,6 +2179,8 @@ void video_present(const uint32_t *top, const uint32_t *bottom)
             camp_draw_panels(&s_camp_view, s_camp_master);
         else if (s_camp_view.page == CAMP_HUB)
             camp_draw(&s_camp_view, s_3d_screen == 0 ? s_3d_tex : 0, s_3d_hofs, s_camp_master);
+        else if (s_camp_view.page == CAMP_NEWGAME)
+            camp_draw_newgame(&s_camp_view, s_camp_master);
         else
             camp_draw_save(&s_camp_view, s_camp_master);
     } else if (s_camp)

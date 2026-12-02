@@ -9,6 +9,18 @@ No menu do port, abra **L + R + Select → One screen** e selecione **SIMPLE** o
 - O menu inicial combina o fundo existente de Days com a logo da bolha usada no LiveArea e as barras e o cursor de Re:coded Vita.
 - A seleção, as opções disponíveis, as transições e o áudio seguem o jogo. **Theater Mode** e **Continue** aparecem quando o estado do jogo permite. O submenu de **Mission Mode** oferece **Solo**.
 
+## Filme de abertura e Theater Mode
+
+- O filme de abertura usa a cena One Screen: a tela de cima sozinha ocupa o display, sem a tela de baixo. Isso vale para a abertura depois do New Game (cena 11) e para o filme que o título toca quando fica parado. O jogo põe o motor A na tela de baixo durante o filme, e o port não depende mais dessa posição para entrar na cena.
+- **Theater Mode** usa o layout de duas telas configurado pelo jogador (`layout`), tanto na lista quanto nos filmes, inclusive a abertura tocada por ele. O fundo do título e o layout antigo de menus não aparecem mais ali.
+
+## New Game
+
+- **New Game** abre a escolha de dificuldade numa página própria, no mesmo estilo de Save e Load. As três dificuldades ficam à esquerda como cartões, com marcadores de nível. A selecionada fica em vermelho e dourado.
+- À direita aparecem o nome e a descrição da dificuldade selecionada e, em vermelho, o aviso de que ela não pode ser trocada depois. O cabeçalho mostra a instrução do jogo ("Select a difficulty." ou "Review your choice.").
+- Ao confirmar, os outros cartões escurecem e o rodapé mostra a pergunta do jogo com **Yes** e **No**, escolhidos com Esquerda/Direita. **Cancelar** volta à lista. Na lista, **Cancelar** volta ao menu do título.
+- Todos os textos são os do próprio jogo (`UI/newgame/ngm_*.s`), no idioma da ROM. O jogo continua controlando a seleção, os sons, os fades e o início da partida. A página continua na tela durante o fade que inicia o jogo.
+
 ## Menu de História e modo Missão
 
 - Os dois menus usam a mesma composição em preto e vermelho. As opções ficam à esquerda, o modelo 3D do personagem no centro e o retrato e os atributos à direita. Os rótulos dos atributos são vermelhos e os valores, dourados.
@@ -34,6 +46,8 @@ No menu do port, abra **L + R + Select → One screen** e selecione **SIMPLE** o
 
 | Parte | Onde fica |
 | --- | --- |
+| New Game (dificuldade e confirmação) | [camp_state.c](../platform/hw/camp_state.c) lê o subcenário do título (`data_ov000_0205ac28`: modo em `+0x4bc4`, dificuldade em `+0x20`, Sim/Não em `+0x24`, textos em `+0x4bb8`) enquanto o título está em `Ov000_WaitSubMenuResult`. [camp.c](../platform/core/camp.c) desenha a página (`camp_draw_newgame`). |
+| Filme de abertura e Theater Mode | [title.c](../platform/hw/title.c) identifica o Theater (`Ov000_FinishMoviePlayback`) e a abertura (overlay 12 fora do Theater). [game.c](../platform/hw/game.c) põe a abertura na cena One Screen só com a tela de cima e deixa o Theater no layout do jogador. |
 | Abertura e opções do título | [title.c](../platform/hw/title.c) lê o estado do título no overlay 0. [video.c](../platform/core/video.c) compõe a imagem e o menu. |
 | Menus, status, habilidades e slots | [camp_state.c](../platform/hw/camp_state.c) lê o estado do jogo nos overlays 25 (História), 8 (Missão) e 0 (Load). [camp.c](../platform/core/camp.c) desenha a interface compartilhada. |
 | Retratos e ícones de tokens | [camp_portrait.c](../platform/hw/camp_portrait.c) lê os recursos da ROM de Days. |

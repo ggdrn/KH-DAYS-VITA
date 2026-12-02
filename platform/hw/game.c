@@ -383,8 +383,11 @@ static int s_bottom_2d_dark;
  * pixels (s_bottom_dark) only for anything else, and not after an event ended until the
  * bottom screen has been black once (its last picture would hold the overlay up). */
 static int s_in_scene, s_sora_bottom, s_scene_event, s_sample_mute;
+static int s_scene_top_only; /* the opening movie: the top screen alone (scene_bottom_decide) */
 
-static void scene_bottom_decide(int a_on_top)
+/* top_only: only the bottom screen's own events (a movie, Sora) bring it over the top one,
+ * not what is sampled there (the opening movie keeps the top screen alone) */
+static void scene_bottom_decide(int a_on_top, int top_only)
 {
     extern volatile unsigned int kh_movie_presents[2];
     static unsigned int seen[2];
@@ -413,7 +416,8 @@ static void scene_bottom_decide(int a_on_top)
         s_sample_mute = 0;
     if (movie && kh_config.single_screen)
         s_in_scene = s_in_scene || !kh_overlay_loaded(22);
-    video_set_scene_bottom(s_in_scene && (event || (!s_sample_mute && s_bottom_2d_dark < 30)));
+    video_set_scene_bottom(s_in_scene &&
+                           (event || (!top_only && !s_sample_mute && s_bottom_2d_dark < 30)));
 }
 /* config single_screen: the camp menus' selection pages up, one bit each from its start-up to
  * its tear-down: 1 the mission list (Ov025/Ov008_MissionList*), 2 the mission's confirmation
@@ -780,11 +784,16 @@ static void present(void)
      * during GridMenuInitStep (InitializeSavePageGraphics). */
     const int camp = kh_config.single_screen && !dual && !movie && !pause_open &&
                      kh_camp_read(&camp_view) && (a_on_top || camp_view.page != CAMP_HUB);
-    const uint16_t camp_brightness = camp && camp_view.page == CAMP_LOAD && a_on_top
+    const uint16_t camp_brightness = camp && (camp_view.page == CAMP_LOAD || camp_view.page == CAMP_NEWGAME) && a_on_top
                                          ? KH_IO16(0x0400106c) : KH_IO16(0x0400006c);
     video_set_single_camp(camp ? &camp_view : NULL, a_on_top ? 0 : 1, camp_brightness);
+    /* Theater Mode keeps the player's two-screen layout (config layout); the opening movie
+     * (ov012 sets engine A on the bottom screen and plays on the top one) is a one-screen
+     * scene: the top screen alone over the display */
+    const int theater = kh_config.single_screen && kh_title_theater();
+    const int opening = kh_config.single_screen && !theater && kh_title_opening();
     KhTitleView title_view;
-    const int title = kh_config.single_screen && !dual && !movie && !camp &&
+    const int title = kh_config.single_screen && !dual && !movie && !camp && !theater &&
                       kh_title_read(&title_view);
     video_set_title(title ? &title_view : NULL,
                     title ? title_view.engine == a_on_top : 0,
@@ -799,7 +808,8 @@ static void present(void)
     /* and before the game (the title's overlay, ov000: the logos, the title, its menus): one
      * screen at a time, the title's menu over the player's picture */
     const int menus = kh_config.single_screen && !dual && kh_overlay_loaded(0) &&
-                      !kh_overlay_loaded(22) && !world_select && !camp && !title;
+                      !kh_overlay_loaded(22) && !world_select && !camp && !title &&
+                      !theater && !opening;
     video_set_single_menus(menus);
     /* A scene out of the field's action: the top screen alone over the display, its 3D
      * widescreen. It starts with half a second of a black bottom screen (a dialogue, an event
@@ -812,16 +822,18 @@ static void present(void)
     {
         const int cutscene = s_vblanks - s_toggle_vb < 120 && !kh_overlay_loaded(22);
         const int scene_ok = kh_config.single_screen && !dual_field && !kh_overlay_loaded(22) &&
-                             !world_select && !menus && !camp && !title && (cutscene || a_on_top);
+                             !world_select && !menus && !camp && !title && !theater &&
+                             (cutscene || opening || a_on_top);
         if (!cutscene)
             s_sora_bottom = 0;
         if (!scene_ok)
             s_in_scene = 0;
-        else if (cutscene || s_bottom_dark >= 30)
+        else if (cutscene || opening || s_bottom_dark >= 30)
             s_in_scene = 1;
         else if (s_vblanks - s_bottom_lit_since > 900 && !s_scene_event && s_bottom_2d_dark < 30)
             s_in_scene = 0;
-        scene_bottom_decide(a_on_top);
+        s_scene_top_only = opening;
+        scene_bottom_decide(a_on_top, opening);
         video_set_single_scene(s_in_scene);
     }
     /* a tutorial page (Ov002_OpenTutorialPage leaves the sub engine with BG2 and BG3 alone,
@@ -1271,7 +1283,7 @@ static void present(void)
             s_bottom_lit_since = s_vblanks;
         /* at once: the overlay comes with the frame that brings it */
         if (kh_config.single_screen)
-            scene_bottom_decide(a_on_top);
+            scene_bottom_decide(a_on_top, s_scene_top_only);
     }
     s_stage = "present";
     {

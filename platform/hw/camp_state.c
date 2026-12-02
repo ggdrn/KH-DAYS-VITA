@@ -660,11 +660,63 @@ static int read_load(KhCampView *view)
     return 1;
 }
 
+/* New Game's difficulty choice: the title's sub-scene (Ov000_InitSubScene's context) while the
+ * title waits for it (Ov000_WaitSubMenuResult), then the fade that starts the game. Its mode
+ * (+0x4bc4): 0/1 fade out/in, 2 the difficulty list, 3 the confirmation, 4 cancelled,
+ * 5 starting. +0x20 is the difficulty, +0x24 the confirmation's choice (0 Yes), +0x4bb8 the
+ * text record of UI/newgame/ngm_*.s (13 entries). */
+extern volatile uintptr_t data_ov000_0205ac28;
+extern void Ov000_WaitSubMenuResult(void), Ov000_TickBootFadeTransition(void);
+
+static int read_newgame(KhCampView *view)
+{
+    static int starting;
+    if (!kh_overlay_loaded(0) || gSceneCtl[2] != 1 || !kh_is_game_heap(gSceneCtl[0], 0x24)) {
+        starting = 0;
+        return 0;
+    }
+    typedef void (*Update)(void);
+    const Update update = (Update)word(gSceneCtl[0] + 0x14);
+    const int fading = update == Ov000_TickBootFadeTransition;
+    if (update != Ov000_WaitSubMenuResult && !(fading && starting)) {
+        starting = 0;
+        return 0;
+    }
+    const uintptr_t context = data_ov000_0205ac28;
+    if (!kh_is_game_heap(context, 0x4bcc))
+        return 0;
+    const unsigned mode = word(context + 0x4bc4), choice = word(context + 0x20);
+    const uintptr_t text = context + 0x4bb8;
+    if (mode > 5 || choice >= CAMP_DIFFICULTIES || word(text + 4) < 13)
+        return 0;
+    if (!fading)
+        starting = mode == 5;
+    memset(view, 0, sizeof(*view));
+    view->page = CAMP_NEWGAME;
+    view->language = GetLanguage();
+    view->selected = choice;
+    view->question = mode == 3 || mode == 5;
+    view->yes = view->question && word(context + 0x24) == 0;
+    view->busy = mode == 5 || fading;
+    copy_text(text, 9, view->heading, 32);
+    copy_text(text, view->question ? 1 : 0, view->prompt, 64);
+    copy_text(text, 8, view->notice, 96);
+    if (view->question)
+        copy_text(text, 10, view->description, 160);
+    for (int i = 0; i < CAMP_DIFFICULTIES; ++i) {
+        copy_text(text, 2 + i, view->mode_name[i], 32);
+        copy_text(text, 5 + i, view->mode_help[i], 128);
+    }
+    copy_text(text, 11, view->answer[0], 16);
+    copy_text(text, 12, view->answer[1], 16);
+    return 1;
+}
+
 int kh_camp_read(KhCampView *view)
 {
     static int last_panel_overlay = -1, last_status_page, last_ready;
     int panel_overlay = -1;
-    if (read_load(view))
+    if (read_load(view) || read_newgame(view))
         return 1;
     for (int story = 1; story >= 0; --story) {
         const int overlay = story ? 25 : 8;

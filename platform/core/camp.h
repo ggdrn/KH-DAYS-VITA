@@ -10,7 +10,8 @@
 
 enum { CAMP_GRID_X = 440, CAMP_GRID_Y = 79, CAMP_GRID_W = 496, CAMP_GRID_H = 372 };
 
-enum { CAMP_HUB, CAMP_PANELS, CAMP_SAVE, CAMP_LOAD };
+enum { CAMP_HUB, CAMP_PANELS, CAMP_SAVE, CAMP_LOAD, CAMP_NEWGAME };
+#define CAMP_DIFFICULTIES 3
 
 /* Button icons inside the menus' text: private-use codes the Vita font draws as a filled
  * circle with the symbol cut out, as the game's own font draws its A/B/X/Y icons. */
@@ -42,6 +43,10 @@ typedef struct {
     uint16_t ability_help[160]; /* the selected ability's description, while the list has focus */
     int guest, busy;
     KhCampSlot slots[CAMP_SAVE_SLOTS];
+    /* New Game (CAMP_NEWGAME): the game's own text for the difficulty choice. `selected` is
+     * the difficulty, `question` the confirmation, `yes` its choice, `busy` the game starting. */
+    uint16_t heading[32], prompt[64], mode_name[CAMP_DIFFICULTIES][32];
+    uint16_t mode_help[CAMP_DIFFICULTIES][128], answer[2][16];
 } KhCampView;
 
 /* The game owns the pages and handles input. The display reads their current state. */
@@ -62,5 +67,6 @@ int camp_ability_hit(int focus, int px, int py, int *inside);
 void camp_draw(const KhCampView *view, unsigned model, float scroll, uint16_t brightness);
 void camp_draw_panels(const KhCampView *view, uint16_t brightness);
 void camp_draw_save(const KhCampView *view, uint16_t brightness);
+void camp_draw_newgame(const KhCampView *view, uint16_t brightness);
 
 #endif

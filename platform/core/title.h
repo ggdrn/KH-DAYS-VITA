@@ -12,5 +12,9 @@ typedef struct {
 } KhTitleView;
 
 int kh_title_read(KhTitleView *view);
+/* Theater Mode (the title waits for its list and movies) and the opening movie (ov012: the
+ * scene after New Game, or the title's attract run) -- game thread. */
+int kh_title_theater(void);
+int kh_title_opening(void);
 
 #endif
