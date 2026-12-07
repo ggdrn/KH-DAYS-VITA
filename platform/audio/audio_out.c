@@ -15,6 +15,13 @@
 static int s_grain = GRAIN_48K;
 
 static int s_port = -1;
+static int s_mute_movie;
+static const int16_t s_silence[GRAIN_48K * 2];
+
+void audio_out_mute_movie(int muted)
+{
+    __atomic_store_n(&s_mute_movie, muted, __ATOMIC_RELAXED);
+}
 
 static void to_arm9(uint32_t word)
 {
@@ -46,7 +53,8 @@ static int audio_thread(SceSize args, void *argp)
         snd7_render(buf[k], s_grain);
         r = threadstat_self_us();
         w = sceKernelGetProcessTimeWide();
-        sceAudioOutOutput(s_port, buf[k]);
+        sceAudioOutOutput(s_port, __atomic_load_n(&s_mute_movie, __ATOMIC_RELAXED)
+                                     ? s_silence : buf[k]);
         s_output_run_us += (uint32_t)(threadstat_self_us() - r);
         s_output_wall_us += (uint32_t)(sceKernelGetProcessTimeWide() - w);
         k ^= 1;

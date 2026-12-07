@@ -35,6 +35,7 @@
 #include "nitro/romfs.h"
 #include "rom.h"
 #include "video.h"
+#include "hd_movie.h"
 #include "threadstat.h"
 
 #include <psp2/kernel/processmgr.h>
@@ -1822,6 +1823,8 @@ void kh_game_run(void)
         char status[96];
         uint32_t progress;
 
+        s_stage = "movie";
+        kh_hd_movie_service();
         s_stage = "input";
         watch_registers(frame);
         s_stage = "save";

@@ -8,6 +8,7 @@
 /* Open the output and start the thread; without it the driver acknowledges commands at once
  * and the game runs silent. */
 void audio_out_init(void);
+void audio_out_mute_movie(int muted);
 /* since the last call: the audio thread's run time inside sceAudioOutOutput and the wall
  * time there (us) */
 void audio_out_take_stats(uint32_t *output_run_us, uint32_t *output_wall_us);

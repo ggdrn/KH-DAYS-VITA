@@ -2,6 +2,7 @@
 
 #include "config.h"
 #include "font8x8.h"
+#include "hd_movie.h"
 #include "log.h"
 #include "menubg.h"
 #include "paths.h"
@@ -67,6 +68,7 @@ static ScreenRect s_rect[2];
 static int s_inset = -1; /* the screen drawn small over the other one, -1 for none */
 static volatile int s_pending = -1; /* a layout asked for from another thread (input) */
 static GLuint s_compose, s_compose_vbo, s_overlay_prog;
+static GLint s_overlay_opacity;
 /* The composition shader in four builds, each with only what its passes use: the screens
  * (covering the whole display every frame), the screens with the HUD blocks masked, the panels
  * and HUD blocks, the display captures. One build with everything cost the GPU frames (0.1.8). */
@@ -504,14 +506,17 @@ static void compose_init(void)
             "    vUv = aUv;\n"
             "}\n";
         static const char fs[] =
-            "float4 main(float2 vUv : TEXCOORD0, uniform sampler2D uTex) : COLOR\n"
+            "float4 main(float2 vUv : TEXCOORD0, uniform sampler2D uTex, uniform float uOpacity) : COLOR\n"
             "{\n"
-            "    return tex2D(uTex, vUv);\n"
+            "    float4 color = tex2D(uTex, vUv);\n"
+            "    return float4(color.rgb, color.a * uOpacity);\n"
             "}\n";
         s_overlay_prog = video_build_program(vs, fs, attribs, 2);
         if (s_overlay_prog) {
             glUseProgram(s_overlay_prog);
             glUniform1i(glGetUniformLocation(s_overlay_prog, "uTex"), 0);
+            s_overlay_opacity = glGetUniformLocation(s_overlay_prog, "uOpacity");
+            glUniform1f(s_overlay_opacity, 1.0f);
             glUseProgram(0);
         }
     }
@@ -1496,16 +1501,91 @@ void video_set_title(const KhTitleView *view, int screen, uint16_t brightness)
         compute_layout();
 }
 
+static void draw_overlay_texture(GLuint texture, const float v[16], float opacity);
+
 /* the player's picture over the whole display (the menus' background) */
 static void draw_menubg(void)
 {
     const float v[16] = { -1, 1, 0, 0, 1, 1, 1, 0, -1, -1, 0, 1, 1, -1, 1, 1 };
     if (!s_menubg_tex || !s_overlay_prog)
         return;
-    glBindTexture(GL_TEXTURE_2D, s_menubg_tex);
+    draw_overlay_texture(s_menubg_tex, v, 1.0f);
+}
+
+static void draw_movie_subtitles(const MovieSubtitles *subtitles, uint64_t time_ms)
+{
+    if (!subtitles->texture)
+        return;
+
+    /* The extractor encodes at 30000/1001 fps. Count frames from the uncut movie's start. */
+    const uint64_t frame = ((time_ms + subtitles->start_ms) * subtitles->rate + 500) / 1001;
+    const float sx = 2.0f / subtitles->picture_w, sy = 2.0f / subtitles->picture_h;
+    const float su = 1.0f / subtitles->atlas_w, sv = 1.0f / subtitles->atlas_h;
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    for (size_t i = 0; i < subtitles->count; ++i) {
+        const MovieSubtitleLine *line = &subtitles->lines[i];
+        if (frame < (uint64_t)line->first || frame >= (uint64_t)line->end ||
+            line->u > subtitles->atlas_w - line->w || line->v > subtitles->atlas_h - line->h)
+            continue;
+        const float x0 = line->x * sx - 1.0f, x1 = x0 + line->w * sx;
+        const float y0 = 1.0f - line->y * sy, y1 = y0 - line->h * sy;
+        const float u0 = line->u * su, u1 = (line->u + line->w) * su;
+        const float v0 = line->v * sv, v1 = (line->v + line->h) * sv;
+        const float quad[] = { x0, y0, u0, v0, x1, y0, u1, v0, x0, y1, u0, v1, x1, y1, u1, v1 };
+        const int elapsed = (int)frame - line->first;
+        const int remaining = line->end - (int)frame;
+        float opacity = 1.0f;
+        if (elapsed < line->fade_in)
+            opacity = (elapsed + 1.0f) / (line->fade_in + 1.0f);
+        if (remaining <= line->fade_out)
+            opacity = fminf(opacity, remaining / (line->fade_out + 1.0f));
+        draw_overlay_texture(subtitles->texture, quad, opacity);
+    }
+    glDisable(GL_BLEND);
+}
+
+void video_draw_movie(const void *pixels, unsigned width, unsigned height,
+                      const MovieSubtitles *subtitles, uint64_t time_ms)
+{
+    enum { MOVIE_TEXTURES = 5 };
+    static GLuint textures[MOVIE_TEXTURES];
+    static unsigned slot;
+    const float quad[16] = { -1, 1, 0, 0, 1, 1, 1, 0, -1, -1, 0, 1, 1, -1, 1, 1 };
+    glViewport(0, 0, DISPLAY_W, DISPLAY_H);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (pixels && s_overlay_prog) {
+        if (!textures[0]) {
+            glGenTextures(MOVIE_TEXTURES, textures);
+            for (unsigned i = 0; i < MOVIE_TEXTURES; ++i) {
+                glBindTexture(GL_TEXTURE_2D, textures[i]);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+            }
+        }
+        const GLuint tex = textures[slot++ % MOVIE_TEXTURES];
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        SceGxmTexture *gxm = vglGetGxmTexture(GL_TEXTURE_2D);
+        if (gxm && sceGxmTextureInitLinear(gxm, pixels, SCE_GXM_TEXTURE_FORMAT_YVU420P2_CSC1,
+                                           width, height, 0) >= 0) {
+            sceGxmTextureSetMinFilter(gxm, SCE_GXM_TEXTURE_FILTER_LINEAR);
+            sceGxmTextureSetMagFilter(gxm, SCE_GXM_TEXTURE_FILTER_LINEAR);
+            draw_overlay_texture(tex, quad, 1.0f);
+            draw_movie_subtitles(subtitles, time_ms);
+        }
+    }
+    vglSwapBuffers(GL_FALSE);
+}
+
+static void draw_overlay_texture(GLuint texture, const float v[16], float opacity)
+{
+    glBindTexture(GL_TEXTURE_2D, texture);
     glUseProgram(s_overlay_prog);
+    if (opacity != 1.0f)
+        glUniform1f(s_overlay_opacity, opacity);
     glBindBuffer(GL_ARRAY_BUFFER, s_compose_vbo);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(v), v, GL_DYNAMIC_DRAW);
+    glBufferData(GL_ARRAY_BUFFER, 16 * sizeof(float), v, GL_DYNAMIC_DRAW);
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 16, (void *)0);
@@ -1514,6 +1594,8 @@ static void draw_menubg(void)
     glDisableVertexAttribArray(0);
     glDisableVertexAttribArray(1);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    if (opacity != 1.0f)
+        glUniform1f(s_overlay_opacity, 1.0f);
     glUseProgram(0);
 }
 
@@ -1671,7 +1753,12 @@ void video_init(void)
         /* the shader compiler's O3 and fast maths (not its lower precision: the 3D's texture
          * coordinates need all of theirs); the cache's names change with it (source_hash) */
         vglSetupRuntimeShaderCompiler(SHARK_OPT_FAST, 1, 0, 0);
-        vglInitExtended(0, DISPLAY_W, DISPLAY_H, 16 * 1024 * 1024, SCE_GXM_MULTISAMPLE_NONE);
+        SceIoStat movie_dir;
+        const int reserve = sceIoGetstat(KH_MOVIE_DIR, &movie_dir) >= 0 &&
+                            SCE_S_ISDIR(movie_dir.st_mode) ? 24 * 1024 * 1024 : 0;
+        vglInitWithCustomThreshold(0, DISPLAY_W, DISPLAY_H, 16 * 1024 * 1024, 0,
+                                   reserve, 0x8c6000, /* leave dialog memory to the system */
+                                   SCE_GXM_MULTISAMPLE_NONE);
         LOG("video: vitaGL initialised in %u ms",
             (unsigned)((sceKernelGetProcessTimeWide() - t0) / 1000));
     }

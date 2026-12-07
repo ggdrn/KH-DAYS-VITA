@@ -9012,6 +9012,32 @@ index e1767903c..acd42f566 100644
                  }
              }
          }
+diff --git a/src/engine/Game_ActionLoadArenaResource.c b/src/engine/Game_ActionLoadArenaResource.c
+index 67c88e03e..b07ac53a5 100644
+--- a/src/engine/Game_ActionLoadArenaResource.c
++++ b/src/engine/Game_ActionLoadArenaResource.c
+@@ -82,6 +82,10 @@ int Game_ActionLoadArenaResource(int *param_1, short *param_2)
+             uVar6 = (((slot + 0x8000) & 0xfffffc) << 7) | 0x80000000;
+             result = FileLoader_LoadInto((char *)((v & (0xfffffc >> 0xf)) | uVar6),
+                                    (int)dst_base + owner, avail, uVar6);
++            if (result >= 8) {
++                extern void kh_hd_event_loaded(void *, unsigned, unsigned, const char *);
++                kh_hd_event_loaded(param_1, slot, v, dst_base + owner);
++            }
+         }
+     }
+     if (result < 0) return 0;
+diff --git a/src/engine/Game_ActionSetBranchTarget.c b/src/engine/Game_ActionSetBranchTarget.c
+index 683d8ebbe..0e468c303 100644
+--- a/src/engine/Game_ActionSetBranchTarget.c
++++ b/src/engine/Game_ActionSetBranchTarget.c
+@@ -26,5 +26,6 @@ int Game_ActionSetBranchTarget(int param_1, int *param_2)
+         *(int *)(param_1 + 0x584) = 0;
+     }
+     *(int *)(param_1 + 0x588) = 0;
++    { extern void kh_hd_event_branch(char *, int); kh_hd_event_branch((char *)param_1, operand); }
+     return 1;
+ }
 diff --git a/src/engine/Game_EnterPauseScene.c b/src/engine/Game_EnterPauseScene.c
 index b88497285..4e41c6527 100644
 --- a/src/engine/Game_EnterPauseScene.c
@@ -9032,6 +9058,18 @@ index b88497285..4e41c6527 100644
  
  typedef struct GameHeap {
      u64 save;                           /* +0x00 */
+diff --git a/src/engine/Game_RunActionScript.c b/src/engine/Game_RunActionScript.c
+index eec8fe0b0..398a6ffe9 100644
+--- a/src/engine/Game_RunActionScript.c
++++ b/src/engine/Game_RunActionScript.c
+@@ -52,6 +52,7 @@ int Game_RunActionScript(char *st)
+     int i;
+     int r;
+ 
++    { extern void kh_hd_event_step(char *); kh_hd_event_step(st); }
+     cur = st + 4 + *(int *)(st + 0x124) * 0x48;
+     if (*(int *)(st + 0x588) != 0 && *(int *)(st + 0x584) != 0) {
+         Game_UnwindActionStack(st);
 diff --git a/src/engine/Game_RunSceneLoop.c b/src/engine/Game_RunSceneLoop.c
 index 7241b50d8..8a8872ba7 100644
 --- a/src/engine/Game_RunSceneLoop.c
@@ -13541,6 +13579,18 @@ index 82cc71366..5a44baf12 100644
      if (index + 1 < 10) {
          OS_SPrintf(buf, gOv023Chair0Fmt, index + 1);
      } else {
+diff --git a/src/overlays/field/ov023_event_script/Ov023_LoadScripts.c b/src/overlays/field/ov023_event_script/Ov023_LoadScripts.c
+index 8d157bee0..6849c077e 100644
+--- a/src/overlays/field/ov023_event_script/Ov023_LoadScripts.c
++++ b/src/overlays/field/ov023_event_script/Ov023_LoadScripts.c
+@@ -62,6 +62,7 @@ void *Ov023_LoadScripts(void)
+     int nSubObject;
+     u32 nEncoded;
+ 
++    { extern void kh_hd_event_reset(void); kh_hd_event_reset(); }
+     data_ov023_0208a784.pScene->pActors = data_ov023_0208a784.pScene->aActors;
+     world = data_ov023_02089d14;
+     Ov002_FormatResultLine(0, szLine);
 diff --git a/src/overlays/field/ov023_event_script/Ov023_OpenDialog.c b/src/overlays/field/ov023_event_script/Ov023_OpenDialog.c
 index 34a4dce8e..928462399 100644
 --- a/src/overlays/field/ov023_event_script/Ov023_OpenDialog.c
@@ -22021,7 +22071,7 @@ index d68781307..f6ff81179 100644
      *reg_bldcnt_b = 0;
  }
 diff --git a/src/overlays/scenes/ov011/Ov011_CreateScene.c b/src/overlays/scenes/ov011/Ov011_CreateScene.c
-index 198aaedf7..8004bff33 100644
+index 198aaedf7..56df12e02 100644
 --- a/src/overlays/scenes/ov011/Ov011_CreateScene.c
 +++ b/src/overlays/scenes/ov011/Ov011_CreateScene.c
 @@ -1,3 +1,4 @@
@@ -22050,8 +22100,16 @@ index 198aaedf7..8004bff33 100644
      LoadOverlaySync(0, FS_OVERLAY_ID_ov024);
      MI_CpuFill8(data_ov011_0205e964, 0, sizeof(Ov011Scene));
      data_ov011_0205e964->nArg = nArg;
+@@ -110,6 +115,7 @@ Ov011StateFn Ov011_CreateScene(int nArg)
+     pDst[3] = gOv011843ZName[3];
+     pDst[4] = gOv011843ZName[4];
+     pDst[5] = gOv011843ZName[5];
++    { extern void kh_hd_movie_credits(int); kh_hd_movie_credits(1); }
+     Ov024_MobiClip_InstallStreamSourceVtbl(pStream);
+     data_ov011_0205e964->stream.initialize();
+     data_ov011_0205e964->stream.open(&frame.openParams);
 diff --git a/src/overlays/scenes/ov011/Ov011_DestroyScene.c b/src/overlays/scenes/ov011/Ov011_DestroyScene.c
-index c2c31300a..524e1b4b6 100644
+index c2c31300a..be87d44f1 100644
 --- a/src/overlays/scenes/ov011/Ov011_DestroyScene.c
 +++ b/src/overlays/scenes/ov011/Ov011_DestroyScene.c
 @@ -12,7 +12,11 @@
@@ -22066,6 +22124,14 @@ index c2c31300a..524e1b4b6 100644
  #define FS_OVERLAY_ID_ov024 ((FSOverlayID)(u32) & (OVERLAY_24_ID))
  
  typedef struct Ov011SceneFlags {
+@@ -70,6 +74,7 @@ extern void Scene_RequestPending(int scene, int arg);
+ 
+ void Ov011_DestroyScene(void)
+ {
++    { extern void kh_hd_movie_credits(int); kh_hd_movie_credits(0); }
+     UnloadOverlaySync(0, FS_OVERLAY_ID_ov024);
+     if (data_ov011_0205e960.pScene->flags.bThreadAvail == 0) {
+         ZeroHalfThenFree(data_ov011_0205e960.pScene->pMsgResource);
 diff --git a/src/overlays/scenes/ov011/Ov011_EnterMode2.c b/src/overlays/scenes/ov011/Ov011_EnterMode2.c
 index df912b505..4d45ec6af 100644
 --- a/src/overlays/scenes/ov011/Ov011_EnterMode2.c
@@ -22216,7 +22282,7 @@ index 22a940529..3991acecf 100644
  static inline void G2_SetWnd0InsidePlane(int wnd, int effect)
  {
 diff --git a/src/overlays/scenes/ov011/Ov011_StartTitleExit.c b/src/overlays/scenes/ov011/Ov011_StartTitleExit.c
-index 1510fe30a..d5ea30131 100644
+index 1510fe30a..d4e8beafe 100644
 --- a/src/overlays/scenes/ov011/Ov011_StartTitleExit.c
 +++ b/src/overlays/scenes/ov011/Ov011_StartTitleExit.c
 @@ -1,3 +1,4 @@
@@ -22235,6 +22301,14 @@ index 1510fe30a..d5ea30131 100644
  #define DISPCNT_BG_MASK 0x1f00
  #define DISPCNT_MAIN_BGS 0x1500
  #define DISPCNT_SUB_BGS 0x1100
+@@ -43,6 +44,7 @@ void Ov011_StartTitleExit(void)
+ {
+     struct ExitWindow *pExit;
+ 
++    { extern void kh_hd_movie_credits(int); kh_hd_movie_credits(0); }
+     data_ov011_0205e960.pScene->nMode = MODE_EXIT;
+     pExit = &data_ov011_0205e960.pScene->exit;
+     pExit->nStart = data_ov011_0205e960.nCursor;
 diff --git a/src/overlays/scenes/ov011/Ov011_TickMoviePlaybackState.c b/src/overlays/scenes/ov011/Ov011_TickMoviePlaybackState.c
 index 9689286e6..3aec370a3 100644
 --- a/src/overlays/scenes/ov011/Ov011_TickMoviePlaybackState.c
@@ -22479,7 +22553,7 @@ index cb32532b2..435f71b0a 100644
      *(int *)(root + 0x8bec) = keys & 8;
      return (void *)Ov012_RunOpeningScene;
 diff --git a/src/overlays/scenes/ov012_opening/Ov012_RunOpeningScene.c b/src/overlays/scenes/ov012_opening/Ov012_RunOpeningScene.c
-index 3f9b994de..9400ea579 100644
+index 3f9b994de..52af7422b 100644
 --- a/src/overlays/scenes/ov012_opening/Ov012_RunOpeningScene.c
 +++ b/src/overlays/scenes/ov012_opening/Ov012_RunOpeningScene.c
 @@ -1,3 +1,6 @@
@@ -22502,13 +22576,14 @@ index 3f9b994de..9400ea579 100644
  
  void *Ov012_RunOpeningScene(void) {
      char *context;
-@@ -45,10 +54,13 @@ void *Ov012_RunOpeningScene(void) {
+@@ -45,10 +54,14 @@ void *Ov012_RunOpeningScene(void) {
  
              previousThreadCount = VBlank_GetCount();
              initialThreadCount = previousThreadCount;
 +#ifdef PLATFORM_VITA
 +            kh_mobiclip_progress = 1;
 +#endif
++            { extern void kh_hd_movie_stream_start(int); kh_hd_movie_stream_start(1); }
              loopStatus = Ov024_TickStreamSlots();
              if (loopStatus == 0) {
 -                rawKeys = (u16 *)0x04000130;
@@ -22518,7 +22593,17 @@ index 3f9b994de..9400ea579 100644
                  keyMask = 0x2fff;
                  do {
                      if ((*(u16 *)(context + 2) & 4) != 0) {
-@@ -93,6 +105,15 @@ void *Ov012_RunOpeningScene(void) {
+@@ -60,7 +73,8 @@ void *Ov012_RunOpeningScene(void) {
+                         }
+                     } else if (*(u8 *)(context + 0x8be0) == 0) {
+                         normalizedKeys = ((*rawKeys | *systemFlags) ^ keyMask) & keyMask;
+-                        pressedKeys = normalizedKeys & 8;
++                        { extern int kh_hd_movie_native_start(int);
++                          pressedKeys = kh_hd_movie_native_start(normalizedKeys & 8); }
+                         if (*(u32 *)(context + 0x8bec) == 0 && pressedKeys != 0) {
+                             *(int *)(context + 0x8be8) = 0;
+                             *(u16 *)(context + 2) |= 4;
+@@ -93,6 +107,15 @@ void *Ov012_RunOpeningScene(void) {
                          SetMasterBrightnessSub(GetMasterBrightnessSub());
                          DispCnt_ApplyPendingMode();
                      }
@@ -24155,6 +24240,22 @@ index d1037e3af..6f5394c8e 100644
  #define KEY_MASK       0x2fff
  #define SECTOR_MASK    0x00fffffc
  
+diff --git a/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_OpenStreamSlot.c b/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_OpenStreamSlot.c
+index 79e3416d4..d3ed316f2 100644
+--- a/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_OpenStreamSlot.c
++++ b/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_OpenStreamSlot.c
+@@ -13,7 +13,10 @@ extern char data_ov024_02093a48[];
+ extern int data_ov024_02093a3c[];
+ 
+ int Ov024_MobiClip_OpenStreamSlot(int idx, int path) {
+-    if (FS_OpenFile(data_ov024_02093a48 + idx * 0x48, Msg_BuildLangPath(path)) == 0) {
++    const int resolved = Msg_BuildLangPath(path);
++    { extern void kh_hd_movie_stream(int, const char *);
++      kh_hd_movie_stream(idx, (const char *)resolved); }
++    if (FS_OpenFile(data_ov024_02093a48 + idx * 0x48, resolved) == 0) {
+         data_ov024_02093a3c[idx] = 0;
+     } else {
+         data_ov024_02093a3c[idx] = (int)NNS_FndAllocFromDefaultExpHeapEx(0x58, 0x20);
 diff --git a/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_PresentOnVBlank.c b/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_PresentOnVBlank.c
 index efd9f258b..6c6eb29c7 100644
 --- a/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_PresentOnVBlank.c
@@ -24333,6 +24434,18 @@ index af0b03274..ac0cef24b 100644
  
          *reg_db_dispcnt = *reg_db_dispcnt & ~0x1f00;
          *reg_db_bg0ofs = 0;
+diff --git a/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_StartPlayback.c b/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_StartPlayback.c
+index 538fabef5..9a9057654 100644
+--- a/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_StartPlayback.c
++++ b/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_StartPlayback.c
+@@ -35,6 +35,7 @@ void Ov024_MobiClip_StartPlayback(const char *pszStream0, const char *pszStream1
+     char *player;
+     int nLayer;
+ 
++    { extern void kh_hd_movie_stream_reset(void); kh_hd_movie_stream_reset(); }
+     req.pfnFrameReady = (void *)&Ov024_MobiClip_PlayerTick;
+     player = ((char **)&data_ov024_02093a20)[1];
+     req.pszStream0 = pszStream0;
 diff --git a/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_StepScreenFade.c b/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_StepScreenFade.c
 index 29e3c30a7..36139b162 100644
 --- a/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_StepScreenFade.c
@@ -24353,6 +24466,18 @@ index 29e3c30a7..36139b162 100644
  
  void Ov024_MobiClip_StepScreenFade(struct MobiClipPlayer *player) {
      int step;
+diff --git a/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_StopPlayback.c b/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_StopPlayback.c
+index 5c8db5d07..d94ba110f 100644
+--- a/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_StopPlayback.c
++++ b/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_StopPlayback.c
+@@ -78,6 +78,7 @@ void Ov024_MobiClip_StopPlayback(void)
+     int bSub;
+     int i;
+ 
++    { extern void kh_hd_movie_stream_stop(void); kh_hd_movie_stream_stop(); }
+     pAudio = data_ov024_02093a2c.pAudio;
+     pBank = &data_ov024_02093a48;
+     apSlots = data_ov024_02093a3c;
 diff --git a/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_TickSlot.c b/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_TickSlot.c
 index 58cf2139f..9dab64a54 100644
 --- a/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_TickSlot.c
@@ -24391,7 +24516,7 @@ index 58cf2139f..9dab64a54 100644
              if (pAudio != 0) {
                  Ov024_MobiClip_FlushAudioRing(pAudio);
 diff --git a/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_UpdatePlayback.c b/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_UpdatePlayback.c
-index e0e5d07f9..434803182 100644
+index e0e5d07f9..cd7d05a9b 100644
 --- a/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_UpdatePlayback.c
 +++ b/src/overlays/system/ov024_mobiclip/Ov024_MobiClip_UpdatePlayback.c
 @@ -1,3 +1,4 @@
@@ -24423,13 +24548,15 @@ index e0e5d07f9..434803182 100644
  
  void *Ov024_MobiClip_UpdatePlayback(void)
  {
-@@ -67,7 +74,20 @@ void *Ov024_MobiClip_UpdatePlayback(void)
+@@ -67,7 +74,22 @@ void *Ov024_MobiClip_UpdatePlayback(void)
  
      if ((player->wFlags & 2) == 0
          && (player->nStream0State == 2 || player->nStream1State == 2)) {
 +#ifdef PLATFORM_VITA
 +        kh_mobiclip_progress = 1;
 +#endif
++        { extern void kh_hd_movie_stream_start(int);
++          kh_hd_movie_stream_start(player->wFlags & 8); }
          while (Ov024_TickStreamSlots() == 0) {
 +#ifdef PLATFORM_VITA
 +            /* The loop spins until the movie ends; with the frame queue full (or the last
@@ -24444,7 +24571,17 @@ index e0e5d07f9..434803182 100644
              if (player->wFlags & 4) {
                  if (Ov024_MobiClip_PlayerPollAbort() != 0) {
                      if (player->wFlags & 1) {
-@@ -153,7 +173,7 @@ teardown:
+@@ -77,7 +99,8 @@ void *Ov024_MobiClip_UpdatePlayback(void)
+                 }
+             } else if (player->bSuspended == 0 && (player->wFlags & 8)) {
+                 int keys = (u16)(((REG_KEYINPUT | KEYS_EXTRA) ^ KEY_MASK) & KEY_MASK);
+-                int start = keys & KEY_START;
++                extern int kh_hd_movie_native_start(int);
++                int start = kh_hd_movie_native_start(keys & KEY_START);
+ 
+                 if (player->nSkipLatch == 0 && start != 0) {
+                     player->nFadeStep = 0;
+@@ -153,7 +176,7 @@ teardown:
      player->nFadeStep = 0xf;
      OS_WaitVBlankIntr();
      Ov024_MobiClip_StepScreenFade(player);

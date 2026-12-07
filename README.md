@@ -37,6 +37,27 @@ or No$GBA, and DeSmuME `.dsv` files, can be copied there.
 
 Settings: `ux0:data/khdays/config.ini`, or in game with **L+R+Select**.
 
+### Optional Steam cutscenes
+
+Use the [Steam extractor](https://github.com/ggdrn/khdays-steam-extractor) with
+your own copy of *KINGDOM HEARTS HD 1.5+2.5 ReMIX*. Copy the generated `movie/`
+directory into `ux0:data/khdays/`
+and restart the port. The game uses the MP4s for the matching DS movies and
+mapped story events. Missing or unreadable videos fall back to the DS scene.
+Press **Select** to pause or resume. **Start** skips when the scene permits.
+The player uses the soundtrack embedded in each MP4.
+
+For optional Brazilian Portuguese subtitles, copy the PC mod's matching
+`hd<ID>.txt` and atlas PNG files into `ux0:data/khdays/movie/subtitles/pt-br/`.
+Some mods put these files under `data/cutscenes/cinematics/subtitles/en/`.
+The Vita uses the custom subtitles wherever a matching pair is available,
+independently of the game's language setting.
+The extractor can also generate official subtitles from the Steam collection.
+Copy `subtitles/<language>/` and `subtitles/official-language.txt` together.
+To customize a language, replace the matching `hd<ID>.txt` and its atlas PNG
+in that language's folder.
+The selected official language plays in clips without a custom PT-BR pair.
+
 Single screen (port menu, beta): the startup cards appear one by one in the centre. The title
 uses the Days LiveArea launch logo (`art_src/startup.png`) over the existing title art
 (`assets/titlescreen/bg.png`), with Re:coded's menu bars and cursor. The build can read the
