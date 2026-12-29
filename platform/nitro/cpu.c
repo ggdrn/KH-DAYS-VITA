@@ -409,9 +409,16 @@ uint32_t OS_RestoreInterrupts_IrqAndFiq(uint32_t state)
         s_irq_cpsr = (s_irq_cpsr & ~0xc0u) | (state & 0xc0);
         return old;
     }
-    old = kh_cpsr_if & 0xc0;
-    kh_cpsr_if = (kh_cpsr_if & ~0xc0u) | (state & 0xc0);
-    if (!(state & 0x80))
+    uint32_t cur = __atomic_load_n(&kh_cpsr_if, __ATOMIC_SEQ_CST);
+    uint32_t next;
+    do {
+        next = (cur & ~0xc0u) | (state & 0xc0u);
+    } while (!__atomic_compare_exchange_n(&kh_cpsr_if, &cur, next, 0, __ATOMIC_SEQ_CST,
+                                          __ATOMIC_SEQ_CST));
+    old = cur & 0xc0u;
+    if (state & 0x80u)
+        wait_for_handler();
+    else
         kh_cpu_poll();
     return old;
 }
